@@ -98,11 +98,11 @@ case $cmd in
     execute "$to" "$4" "$salt"
     ;;
   accept-admin)
-    read -r pending at < <(cast call $GUARD 'pendingDefaultAdmin()(address,uint48)' --rpc-url "$R" | tr '\n' ' ')
+    read -r pending at < <(cast call $GUARD 'pendingDefaultAdmin()(address,uint48)' --rpc-url "$R" | tr '\n' ' '; echo)
     at=${at%% *}
     [ "$(echo "$pending" | tr '[:upper:]' '[:lower:]')" = "$(echo "$TL" | tr '[:upper:]' '[:lower:]')" ] \
       || { echo "the guard's pending admin is $pending, not the timelock - nothing sent" >&2; exit 1; }
-    now=$(cast block --rpc-url "$R" -f timestamp latest)
+    now=$(cast block latest -f timestamp --rpc-url "$R")
     # The guard accepts strictly after `at`; the execute lands at least DELAY after the schedule.
     [ $((now + DELAY)) -gt "$at" ] \
       || { echo "too early: the guard accepts from $(date -r "$at") on - nothing sent" >&2; exit 1; }
