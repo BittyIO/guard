@@ -9,6 +9,13 @@
 #   timelock.sh status       <chain> <target> <calldata> [salt]   is it queued / ready / done
 #   timelock.sh accept-admin <chain>                              the timelock accepts the guard admin;
 #                                                                  on a long delay, run it again once ready
+#   timelock.sh batch-schedule <chain> <file> [salt]              queue every call in <file> as one operation
+#   timelock.sh batch-execute  <chain> <file> [salt]              run it once its delay has passed
+#   timelock.sh batch-status   <chain> <file> [salt]              is it queued / ready / done
+#
+# A batch file has one call per line, `<target> <calldata>`; blank lines and # comments are skipped.
+# The calls run in file order and all-or-nothing. Before queueing, each is simulated as the timelock
+# against the chain as it is now, and nothing is sent if one reverts.
 #
 # <target> is an address, or "guard" for the Bitty guard. <calldata> comes from `cast calldata`, e.g.
 #   timelock.sh run sepolia guard "$(cast calldata 'setUint(bytes32,uint256)' <key> 1)"
@@ -23,7 +30,7 @@ cd "$(dirname "$0")/../.."
 GUARD=0x000000000F5fcD35885BfE4c700042cE7cb39554
 ZERO=0x0000000000000000000000000000000000000000000000000000000000000000
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 [ $# -ge 2 ] || usage
 cmd=$1 chain=$2
 
@@ -64,6 +71,51 @@ execute() { # <to> <data> <salt>
   [ "$s" = ready ] || { echo "op $id is $s, not ready - nothing sent" >&2; exit 1; }
   echo "execute op $id"
   send 'execute(address,uint256,bytes,bytes32,bytes32)' "$1" 0 "$2" $ZERO "$3"
+}
+
+batch_load() { # <file> -> TS VS DS: cast array literals of the targets, values and calldatas
+  [ -f "$1" ] || { echo "no batch file $1" >&2; exit 1; }
+  local t d rest n=0
+  TS="" VS="" DS="" CALLS=()
+  while read -r t d rest || [ -n "$t" ]; do
+    { [ -z "$t" ] || [ "${t:0:1}" = "#" ]; } && continue
+    [[ $d =~ ^0x[0-9a-fA-F]{8} ]] || { echo "bad calldata on the line for $t: $d" >&2; exit 1; }
+    t=$(target "$t")
+    TS+="${TS:+,}$t" VS+="${VS:+,}0" DS+="${DS:+,}$d"
+    CALLS+=("$t $d"); n=$((n + 1))
+  done < "$1"
+  [ $n -gt 0 ] || { echo "no calls in $1" >&2; exit 1; }
+  TS="[$TS]" VS="[$VS]" DS="[$DS]"
+}
+batch_id() { cast call "$TL" 'hashOperationBatch(address[],uint256[],bytes[],bytes32,bytes32)(bytes32)' "$TS" "$VS" "$DS" $ZERO "$1" --rpc-url "$R"; }
+
+batch_simulate() { # every call, as the timelock, now; exits if one reverts
+  local c out bad=0 i=0
+  for c in "${CALLS[@]}"; do
+    i=$((i + 1))
+    if out=$(cast call --from "$TL" ${c%% *} "${c#* }" --rpc-url "$R" 2>&1); then
+      echo "  $i. ok      ${c%% *} ${c#* }" | cut -c1-110
+    else
+      echo "  $i. REVERTS ${c%% *} ${c#* }" | cut -c1-110; echo "     $out" | head -2; bad=1
+    fi
+  done
+  [ $bad = 0 ] || { echo "a call reverts as the timelock today - nothing sent" >&2; exit 1; }
+  # The guard takes an implementation or a protocol without checking it holds code, so the simulation
+  # passes a mistyped or not-yet-deployed address; it would only fail in use, a delay later.
+  local d a sel
+  for c in "${CALLS[@]}"; do
+    d=${c#* }; sel=${d:0:10}
+    case $sel in
+      $(cast sig 'setImplementation(address,uint8)')) a=$(cast decode-calldata 'setImplementation(address,uint8)' "$d" | head -1) ;;
+      $(cast sig 'addProtocols(address[],uint8[])')) a=$(cast decode-calldata 'addProtocols(address[],uint8[])' "$d" | head -1 | tr -d '[],') ;;
+      *) continue ;;
+    esac
+    for a in $a; do
+      [ "$(cast codesize "$a" --rpc-url "$R")" -gt 0 ] \
+        || { echo "no code at $a (in a ${sel} call) - deploy it first; nothing sent" >&2; bad=1; }
+    done
+  done
+  [ $bad = 0 ] || exit 1
 }
 
 # Waiting in this shell is only sensible for a short delay; a mainnet's days are waited between runs.
@@ -117,6 +169,26 @@ case $cmd in
     wait_ready "$id"
     execute $GUARD "$p" $ZERO
     echo "guard admin now: $(cast call $GUARD 'defaultAdmin()(address)' --rpc-url "$R")"
+    ;;
+  batch-schedule)
+    need_key; batch_load "$3"; salt=${4:-$ZERO}; id=$(batch_id "$salt")
+    [ "$(state "$id")" = unset ] || { echo "op $id is already $(state "$id") - nothing sent" >&2; exit 1; }
+    echo "simulating ${#CALLS[@]} calls as the timelock $TL:"
+    batch_simulate
+    echo "scheduleBatch on $TL (delay ${DELAY}s): op $id"
+    send 'scheduleBatch(address[],uint256[],bytes[],bytes32,bytes32,uint256)' "$TS" "$VS" "$DS" $ZERO "$salt" "$DELAY"
+    echo "ready from $(ready_at "$id") - run batch-execute then"
+    ;;
+  batch-execute)
+    need_key; batch_load "$3"; salt=${4:-$ZERO}; id=$(batch_id "$salt"); s=$(state "$id")
+    [ "$s" = ready ] || { echo "op $id is $s, not ready - nothing sent" >&2; exit 1; }
+    echo "executeBatch op $id (${#CALLS[@]} calls)"
+    send 'executeBatch(address[],uint256[],bytes[],bytes32,bytes32)' "$TS" "$VS" "$DS" $ZERO "$salt"
+    ;;
+  batch-status)
+    batch_load "$3"; id=$(batch_id "${4:-$ZERO}"); s=$(state "$id")
+    [ "$s" = waiting ] && s="waiting, ready from $(ready_at "$id")"
+    echo "op $id: $s"
     ;;
   *) usage ;;
 esac
