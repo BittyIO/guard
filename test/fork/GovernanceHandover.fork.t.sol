@@ -31,8 +31,14 @@ abstract contract GovernanceHandoverForkBase is Test, TimelockHandover {
         // A few blocks behind the head, which the RPC has settled. The head is asked of the RPC: on
         // Arbitrum and its Orbit chains `block.number` is the parent chain's.
         vm.rollFork(_head() - 5);
-        require(GUARD.defaultAdmin() == DEPLOYER, "fork: the guard admin is no longer the deployer");
         d = _timelockDelay();
+        // Before the handover, or after it on a chain whose timelock has accepted the admin (Sepolia
+        // since 2026-12-03): the tests then check the live end state. Any other admin is a surprise.
+        address admin = GUARD.defaultAdmin();
+        require(
+            admin == DEPLOYER || admin == _timelockAddress(DEPLOYER, d),
+            "fork: the guard admin is neither the deployer nor this chain's timelock"
+        );
         vm.startPrank(DEPLOYER, DEPLOYER);
         tl = TimelockController(payable(_handover(DEPLOYER)));
         vm.stopPrank();
@@ -55,11 +61,16 @@ abstract contract GovernanceHandoverForkBase is Test, TimelockHandover {
     }
 
     function _acceptAdmin() internal {
+        if (GUARD.defaultAdmin() == address(tl)) return; // accepted on chain already
         (, uint48 acceptFrom) = GUARD.pendingDefaultAdmin();
         vm.warp(acceptFrom + 1);
         bytes memory data = abi.encodeCall(GUARD.acceptDefaultAdminTransfer, ());
-        _schedule(address(GUARD), data, 0);
-        vm.warp(block.timestamp + d);
+        // `timelock.sh accept-admin` may have queued it on chain already (BSC since 2026-12-03), with
+        // the same salt: that operation is the one to run, once both waits are over.
+        bytes32 id = tl.hashOperation(address(GUARD), 0, data, bytes32(0), 0);
+        if (!tl.isOperation(id)) _schedule(address(GUARD), data, 0);
+        uint256 ready = tl.getTimestamp(id);
+        if (block.timestamp < ready) vm.warp(ready);
         _execute(address(GUARD), data, 0);
     }
 
@@ -71,6 +82,10 @@ abstract contract GovernanceHandoverForkBase is Test, TimelockHandover {
         for (uint256 i; i < roles.length; ++i) {
             assertTrue(GUARD.hasRole(roles[i], address(tl)));
             assertFalse(GUARD.hasRole(roles[i], DEPLOYER));
+        }
+        if (GUARD.defaultAdmin() == address(tl)) {
+            assertTrue(_checkHandover(DEPLOYER, address(tl)), "accepted on chain: complete");
+            return;
         }
         (address pending,) = GUARD.pendingDefaultAdmin();
         assertEq(pending, address(tl));
