@@ -38,8 +38,8 @@ case $chain in
   sepolia) R=https://ethereum-sepolia-rpc.publicnode.com ;;
   mainnet) R=https://ethereum-rpc.publicnode.com ;;
   bsc) R=https://bsc-dataseed.bnbchain.org ;; # publicnode asks a token for some of what cast send reads
-  base) R=https://base-rpc.publicnode.com ;;
-  arbitrum) R=https://arbitrum-one-rpc.publicnode.com ;;
+  base) R=https://mainnet.base.org ;; # publicnode asks a token for some of what cast send reads
+  arbitrum) R=https://arb1.arbitrum.io/rpc ;; # likewise
   robinhood) R=https://rpc.mainnet.chain.robinhood.com ;;
   *) echo "unknown chain: $chain" >&2; exit 1 ;;
 esac
