@@ -36,6 +36,7 @@ cmd=$1 chain=$2
 
 case $chain in
   sepolia) R=https://ethereum-sepolia-rpc.publicnode.com ;;
+  base-sepolia) R=https://base-sepolia-rpc.publicnode.com ;;
   mainnet) R=https://ethereum-rpc.publicnode.com ;;
   bsc) R=https://bsc-dataseed.bnbchain.org ;; # publicnode asks a token for some of what cast send reads
   base) R=https://mainnet.base.org ;; # publicnode asks a token for some of what cast send reads

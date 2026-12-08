@@ -33,7 +33,9 @@ abstract contract TimelockHandover {
     address internal constant HANDOVER_CREATE2 = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
 
     uint256 internal constant SEPOLIA_CHAIN_ID = 11155111;
-    /// @dev Short on Sepolia only, to rehearse the flow quickly.
+    uint256 internal constant BASE_SEPOLIA_CHAIN_ID = 84532;
+    /// @dev Short on the testnets only (Sepolia, Base Sepolia), to rehearse the flow quickly. Same delay
+    ///      and deployer, so the same timelock address on both.
     uint256 internal constant SEPOLIA_TIMELOCK_DELAY = 1 minutes;
     /// @dev Every mainnet: as long as the guard's own admin-transfer wait, so no change lands sooner
     ///      than a change of admin would.
@@ -51,7 +53,7 @@ abstract contract TimelockHandover {
      *      hand it a one-minute timelock by mistake.
      */
     function _timelockDelay() internal view returns (uint256) {
-        if (block.chainid == SEPOLIA_CHAIN_ID) return SEPOLIA_TIMELOCK_DELAY;
+        if (block.chainid == SEPOLIA_CHAIN_ID || block.chainid == BASE_SEPOLIA_CHAIN_ID) return SEPOLIA_TIMELOCK_DELAY;
         if (
             block.chainid == ETHEREUM_CHAIN_ID || block.chainid == BSC_CHAIN_ID || block.chainid == BASE_CHAIN_ID
                 || block.chainid == ARBITRUM_CHAIN_ID || block.chainid == ROBINHOOD_CHAIN_ID

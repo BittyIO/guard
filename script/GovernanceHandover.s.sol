@@ -8,7 +8,7 @@ import {VmSafe} from "forge-std/Vm.sol";
 /**
  * @title GovernanceHandover
  * @notice Puts the deployer behind a timelock on one chain (see {TimelockHandover}): Sepolia with a
- *         one-minute delay; Ethereum, BNB Chain, Base, Arbitrum and Robinhood Chain with seven days; any
+ *         one-minute delay, and Base Sepolia likewise; Ethereum, BNB Chain, Base, Arbitrum and Robinhood Chain with seven days; any
  *         other chain reverts.
  *
  *      Run (the sender must be the deployer, the current guard admin):
